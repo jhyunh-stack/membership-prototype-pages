@@ -1,0 +1,960 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>토스증권 멤버십 A/B 실험 프로토타입</title>
+<script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body {
+    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    background: #E5E8EB;
+  }
+  .toss-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: linear-gradient(to right, #3182F6 var(--p, 0%), #E5E8EB var(--p, 0%));
+    outline: none;
+  }
+  .toss-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 28px; height: 28px; border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,0,0,0.04);
+    cursor: pointer; border: 0;
+  }
+  .toss-slider::-moz-range-thumb {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+    cursor: pointer; border: 0;
+  }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .fade-up { animation: fadeUp 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  @keyframes sheetSlideUp {
+    from { transform: translateY(100%); }
+    to   { transform: translateY(0); }
+  }
+  .sheet-slide-up { animation: sheetSlideUp 0.36s cubic-bezier(0.32, 0.72, 0, 1) both; }
+  @keyframes scrimFade {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+  .scrim-fade { animation: scrimFade 0.32s ease-out both; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  .tnum { font-feature-settings: "tnum"; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useMemo } = React;
+
+// --- Constants ---
+const MEMBERSHIP_FEE = 8800;
+const PRIME_FEE = 2900;
+const DEPOSIT_MAX = 10_000_000;
+const DEPOSIT_MIN = 1_000_000;
+const ANNUAL_RATE = 0.03;
+const USD_LIMIT = 10_000;
+const KRW_PER_USD = 1300;
+
+// Mock 사용자 데이터 (B 변수 personalization용)
+const USER_KRW_BALANCE = 5_000_000;
+const USER_USD_BALANCE = 3_000;
+
+const fmt = (n) => new Intl.NumberFormat('ko-KR').format(Math.round(n));
+
+// --- Reusable bits ---
+function StatusBar({ dark }) {
+  return (
+    <div className={`h-11 flex items-center justify-between px-6 text-[13px] font-semibold tnum ${dark ? 'text-white' : 'text-[#191F28]'}`}>
+      <span>9:41</span>
+      <div className="flex items-center gap-1.5">
+        <svg width="16" height="10" viewBox="0 0 16 10" fill="currentColor"><path d="M0 8h2v2H0zM4 6h2v4H4zM8 4h2v6H8zM12 2h2v8h-2z"/></svg>
+        <svg width="14" height="10" viewBox="0 0 14 10" fill="currentColor"><path d="M7 0a8 8 0 0 0-5.66 2.34l1.41 1.41a6 6 0 0 1 8.49 0l1.41-1.41A8 8 0 0 0 7 0zm0 4a4 4 0 0 0-2.83 1.17l1.41 1.41a2 2 0 0 1 2.83 0l1.41-1.41A4 4 0 0 0 7 4zm0 4a1.5 1.5 0 0 0-1.06.44l1.06 1.06 1.06-1.06A1.5 1.5 0 0 0 7 8z"/></svg>
+        <span className="ml-1 inline-block w-6 h-2.5 border border-current rounded-sm relative">
+          <span className="absolute inset-[1px] bg-current rounded-[1px]"></span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function NavBar({ onBack, title }) {
+  return (
+    <div className="h-12 flex items-center px-2 bg-white">
+      {onBack ? (
+        <button onClick={onBack} className="w-10 h-10 flex items-center justify-center rounded-lg active:bg-gray-100">
+          <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6">
+            <path d="M15 6L9 12L15 18" stroke="#191F28" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>
+        </button>
+      ) : <div className="w-10 h-10" />}
+      {title && <span className="text-[17px] font-bold text-[#191F28]">{title}</span>}
+    </div>
+  );
+}
+
+function PrimaryCTA({ onClick, children, disabled }) {
+  return (
+    <div className="px-5 py-4 bg-white border-t border-gray-100">
+      <button
+        onClick={onClick}
+        disabled={disabled}
+        className={`w-full h-[56px] rounded-2xl text-[17px] font-bold transition ${
+          disabled
+            ? 'bg-[#E5E8EB] text-[#8B95A1] cursor-not-allowed'
+            : 'bg-[#3182F6] hover:bg-[#1B64DA] active:scale-[0.99] text-white'
+        }`}
+      >
+        {children}
+      </button>
+    </div>
+  );
+}
+
+function PrimeEyebrow() {
+  return (
+    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F1F7FF]">
+      <span className="w-1 h-1 rounded-full bg-[#3182F6]"></span>
+      <span className="text-[12px] font-bold text-[#3182F6]">토스증권 프라임</span>
+    </div>
+  );
+}
+
+function PriceCard() {
+  return (
+    <div className="rounded-2xl bg-[#F9FAFB] p-5">
+      <div>
+        <div className="flex items-baseline justify-between">
+          <p className="text-[13px] text-[#6B7684]">처음 가입하면</p>
+          <p className="tnum text-[20px] leading-[26px] font-bold text-[#191F28]">한 달 8,800원</p>
+        </div>
+        <div className="mt-2 flex items-start gap-1.5">
+          <span className="text-[12px] leading-[18px]">🎁</span>
+          <p className="text-[12px] text-[#6B7684] leading-[18px]">
+            쇼핑 적립·할인 등 <span className="font-semibold text-[#4E5968]">모든 Prime 혜택 포함</span>
+          </p>
+        </div>
+      </div>
+
+      <div className="my-4 h-px bg-white"></div>
+
+      <div>
+        <div className="flex items-baseline justify-between">
+          <p className="text-[13px] font-semibold text-[#3182F6]">이미 Prime 회원이면</p>
+          <p className="tnum text-[18px] font-bold text-[#3182F6]">+2,900원만</p>
+        </div>
+        <p className="text-[12px] text-[#6B7684] mt-2 leading-[18px]">
+          <span className="font-semibold text-[#4E5968]">증권 멤버십만 추가</span> · 기존 Prime 5,900원은 그대로
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function PrimeBridge() {
+  return (
+    <div className="flex items-center gap-2 px-1">
+      <span className="text-[14px]">🎁</span>
+      <p className="text-[13px] text-[#6B7684]">
+        쇼핑 적립·할인 등 다른 <span className="font-semibold text-[#4E5968]">Prime 혜택도 함께</span> 받게 돼요
+      </p>
+    </div>
+  );
+}
+
+function Check() {
+  return (
+    <div className="mt-1 w-5 h-5 rounded-full bg-[#3182F6] flex items-center justify-center flex-shrink-0">
+      <svg viewBox="0 0 24 24" fill="none" className="w-3 h-3">
+        <path d="M5 12L10 17L19 7" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+      </svg>
+    </div>
+  );
+}
+
+function ScreenShell({ children }) {
+  return <div className="flex flex-col h-full bg-white">{children}</div>;
+}
+
+// =============================================================
+// SCREEN: 진입 (단일안) — 정성 가치 우선 + 두 혜택 통합
+// =============================================================
+function ScreenEntry({ onCTA }) {
+  return (
+    <ScreenShell>
+      <NavBar />
+      <div className="flex-1 overflow-y-auto no-scrollbar px-6 pt-2 pb-8">
+        <div className="fade-up mt-2"><PrimeEyebrow /></div>
+
+        <h1 className="fade-up text-[30px] leading-[38px] font-bold text-[#191F28] mt-5 tracking-tight" style={{ animationDelay: '0.05s' }}>
+          매매 안 할 때도<br/>일하는 내 돈
+        </h1>
+        <p className="fade-up text-[15px] text-[#4E5968] mt-3 leading-[22px]" style={{ animationDelay: '0.08s' }}>
+          토스증권에 두기만 하면, 예탁금은 매달 이자를<br/>
+          환전은 24시간 95% 우대로
+        </p>
+
+        {/* 혜택 1: 이자 */}
+        <div className="fade-up mt-7 rounded-2xl bg-[#F1F7FF] p-5" style={{ animationDelay: '0.12s' }}>
+          <div className="flex items-start gap-3">
+            <img src="https://static.toss.im/3d/coin-gold-won-still.png" alt="" className="w-12 h-12 object-contain flex-shrink-0" />
+            <div className="flex-1">
+              <p className="text-[12px] font-bold text-[#3182F6]">혜택 1 · 매달 이자</p>
+              <p className="text-[17px] font-bold text-[#191F28] mt-1 leading-[24px]">
+                예탁금이 매달 일해요
+              </p>
+              <p className="text-[13px] text-[#4E5968] mt-1.5 leading-[20px]">
+                원화 1,000만 + USD 1만까지 연 3%<br/>
+                한도 다 채우면 매달 <span className="font-bold text-[#191F28]">+57,500원</span>
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* 혜택 2: 환전 */}
+        <div className="fade-up mt-3 rounded-2xl bg-[#F5F0FF] p-5" style={{ animationDelay: '0.16s' }}>
+          <div className="flex items-start gap-3">
+            <img src="https://static.toss.im/3d/exchange-usd-still.png" alt="" className="w-12 h-12 object-contain flex-shrink-0" />
+            <div className="flex-1">
+              <p className="text-[12px] font-bold text-[#7B61FF]">혜택 2 · 24시간 95% 우대</p>
+              <p className="text-[17px] font-bold text-[#191F28] mt-1 leading-[24px]">
+                환전 타이밍, 재지 않아도 돼요
+              </p>
+              <p className="text-[13px] text-[#4E5968] mt-1.5 leading-[20px]">
+                낮 90% / 새벽 50%만 받던 거 끝<br/>
+                새벽이든 모으기든 같은 95% 우대
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* 정성 가치 한 줄 */}
+        <div className="fade-up mt-5 rounded-2xl bg-[#F9FAFB] p-5" style={{ animationDelay: '0.2s' }}>
+          <p className="text-[15px] text-[#191F28] leading-[24px] text-center">
+            돈 둘 곳, 환전 타이밍<br/>
+            <span className="font-bold">매일 고민하던 걸 안 해도 돼요</span>
+          </p>
+        </div>
+
+        {/* 가격 */}
+        <div className="fade-up mt-5" style={{ animationDelay: '0.24s' }}><PriceCard /></div>
+      </div>
+
+      <PrimaryCTA onClick={onCTA}>시작하기</PrimaryCTA>
+    </ScreenShell>
+  );
+}
+
+// =============================================================
+// SCREEN: Prime 통합 온보딩
+// =============================================================
+function ScreenPrimeOnboarding({ onNext, onBack }) {
+  return (
+    <ScreenShell>
+      <NavBar onBack={onBack} />
+      <div className="flex-1 overflow-y-auto no-scrollbar px-6 pt-2 pb-8">
+        <div className="fade-up mt-2">
+          <p className="text-[15px] font-bold text-[#3182F6]">토스프라임 5,900원으로</p>
+          <h1 className="text-[26px] leading-[34px] font-bold text-[#191F28] mt-2 tracking-tight">
+            매달 12,000원까지<br/>토스페이 결제 적립받아요
+          </h1>
+        </div>
+
+        <div className="fade-up mt-6 rounded-2xl bg-[#F9FAFB] p-5" style={{ animationDelay: '0.1s' }}>
+          <div className="flex items-center justify-between mb-4">
+            <p className="text-[13px] font-semibold text-[#6B7684]">내 최근 결제</p>
+            <p className="text-[13px] font-semibold text-[#3182F6]">적립 예시</p>
+          </div>
+          <div className="space-y-3">
+            <PaymentRow color="#1FA659" emoji="🛵" label="배달의 민족" amount="17,000원" earn="1,120원" />
+            <PaymentRow color="#0080FF" emoji="🎬" label="빅스" amount="9,500원" earn="2,396원" />
+            <PaymentRow color="#000" emoji="🛍" label="무신사" amount="1,440원" earn="2,396원" />
+          </div>
+          <p className="text-[12px] text-[#8B95A1] mt-4">토스페이로 결제 가능한 곳 ⓘ</p>
+        </div>
+
+        <div className="fade-up mt-7" style={{ animationDelay: '0.18s' }}>
+          <h2 className="text-[18px] font-bold text-[#191F28]">특별히 더 많이 적립되는 혜택</h2>
+          <div className="mt-3">
+            <BenefitListRow icon="🛍" title="토스쇼핑은 최대 7%" />
+            <BenefitListRow icon="💳" title="페이스페이 결제 최대 7%" />
+          </div>
+        </div>
+
+        <div className="fade-up mt-7" style={{ animationDelay: '0.24s' }}>
+          <h2 className="text-[18px] font-bold text-[#191F28]">매달 체험해보세요</h2>
+          <div className="mt-3">
+            <BenefitListRow icon="🎬" title="온라인 쇼핑, 편의점, 영화관 할인" />
+            <BenefitListRow icon="🅿" title="토스포인트 무료 출금 1회" />
+            <BenefitListRow icon="📈" title="토스증권 거래 수수료 캐시백" />
+            <BenefitListRow icon="👨‍👩‍👧" title="가족, 친구와 함께 받는 혜택" />
+          </div>
+        </div>
+      </div>
+      <PrimaryCTA onClick={onNext}>다음</PrimaryCTA>
+    </ScreenShell>
+  );
+}
+
+function PaymentRow({ color, emoji, label, amount, earn }) {
+  return (
+    <div className="flex items-center justify-between">
+      <div className="flex items-center gap-3">
+        <div className="w-9 h-9 rounded-full flex items-center justify-center text-[16px]" style={{ background: color }}>
+          <span>{emoji}</span>
+        </div>
+        <div>
+          <p className="text-[14px] font-semibold text-[#191F28]">{label}</p>
+          <p className="text-[13px] text-[#6B7684] tnum">{amount}</p>
+        </div>
+      </div>
+      <p className="text-[14px] font-bold text-[#3182F6] tnum">{earn}</p>
+    </div>
+  );
+}
+
+function BenefitListRow({ icon, title }) {
+  return (
+    <div className="flex items-center gap-3 py-3 border-b border-[#F2F4F6] last:border-0">
+      <span className="text-[18px] w-6 text-center">{icon}</span>
+      <p className="flex-1 text-[15px] text-[#191F28]">{title}</p>
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none">
+        <path d="M9 6L15 12L9 18" stroke="#8B95A1" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      </svg>
+    </div>
+  );
+}
+
+// =============================================================
+// SCREEN: 활성화 — Flow 1 (gap-based, 원화 우선)
+// =============================================================
+const TOTAL_LIMIT = DEPOSIT_MAX + USD_LIMIT * KRW_PER_USD;
+const USD_MAX_MONTHLY_INTEREST = Math.round(USD_LIMIT * KRW_PER_USD * ANNUAL_RATE / 12); // 32,500원
+
+function ScreenActivation({ onBack, onConfirm, onLater }) {
+  const currentBalance = USER_KRW_BALANCE;
+  const remainingGap = Math.max(0, DEPOSIT_MAX - currentBalance);
+  const [topup, setTopup] = useState(remainingGap);
+
+  const finalBalance = currentBalance + topup;
+  const monthlyInterest = Math.round(finalBalance * ANNUAL_RATE / 12);
+  const netProfit = Math.max(0, monthlyInterest - MEMBERSHIP_FEE);
+
+  const currentPct = (currentBalance / DEPOSIT_MAX) * 100;
+  const topupPct = (topup / DEPOSIT_MAX) * 100;
+  const topupSliderPct = remainingGap > 0 ? (topup / remainingGap) * 100 : 0;
+
+  return (
+    <ScreenShell>
+      <NavBar onBack={onBack} />
+      <div className="flex-1 overflow-y-auto no-scrollbar px-6 pt-2 pb-8">
+        <div className="fade-up mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#E8F8EE]">
+          <span className="w-1 h-1 rounded-full bg-[#22C55E]"></span>
+          <span className="text-[12px] font-bold text-[#22C55E]">프라임 가입 완료</span>
+        </div>
+
+        <h1 className="fade-up text-[26px] leading-[34px] font-bold text-[#191F28] mt-4 tracking-tight" style={{ animationDelay: '0.05s' }}>
+          {fmt(topup)}원만 더 채우면<br/>
+          매달 <span className="text-[#3182F6]">+{fmt(netProfit)}원</span> 순이득
+        </h1>
+        <p className="fade-up text-[13px] text-[#6B7684] mt-2" style={{ animationDelay: '0.08s' }}>
+          원화 한도 1,000만원 기준 · 구독료 8,800원 차감 후
+        </p>
+
+        {/* 내 예수금 + 진행 시각화 */}
+        <div className="fade-up mt-6 rounded-2xl bg-[#F9FAFB] p-5" style={{ animationDelay: '0.12s' }}>
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[12px] text-[#8B95A1]">내 원화 예수금</p>
+              <p className="tnum text-[20px] font-bold text-[#191F28] mt-1">{fmt(currentBalance)}원</p>
+            </div>
+            <div className="text-right">
+              <p className="text-[12px] text-[#3182F6] font-semibold">+ 추가</p>
+              <p className="tnum text-[20px] font-bold text-[#3182F6] mt-1">{fmt(topup)}원</p>
+            </div>
+          </div>
+
+          {/* Stacked progress bar */}
+          <div className="mt-5">
+            <div className="relative w-full h-[12px] bg-[#E5E8EB] rounded-full overflow-hidden">
+              <div className="absolute h-full bg-[#A8B0BB] left-0" style={{ width: currentPct + '%' }}></div>
+              <div className="absolute h-full bg-[#3182F6] transition-all" style={{ left: currentPct + '%', width: topupPct + '%' }}></div>
+            </div>
+            <div className="flex justify-between text-[11px] text-[#8B95A1] mt-2 tnum">
+              <span>0원</span>
+              <span>한도 1,000만원</span>
+            </div>
+          </div>
+
+          {/* Slider for adjustment */}
+          <div className="mt-5 pt-5 border-t border-white">
+            <p className="text-[11px] text-[#8B95A1] mb-2">금액 조정</p>
+            <input type="range" min="0" max={remainingGap} step="100000"
+              value={topup} onChange={(e) => setTopup(Number(e.target.value))}
+              className="toss-slider" style={{ '--p': topupSliderPct + '%' }}/>
+          </div>
+        </div>
+
+        {/* 이득 계산 */}
+        <div className="fade-up mt-3 rounded-2xl bg-[#F1F7FF] p-4 space-y-1.5" style={{ animationDelay: '0.16s' }}>
+          <div className="flex items-center justify-between">
+            <span className="text-[13px] text-[#4E5968]">총 {fmt(finalBalance)}원 채우면 이자</span>
+            <span className="tnum text-[14px] font-semibold text-[#191F28]">+{fmt(monthlyInterest)}원</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-[13px] text-[#4E5968]">구독료</span>
+            <span className="tnum text-[14px] text-[#8B95A1]">−{fmt(MEMBERSHIP_FEE)}원</span>
+          </div>
+          <div className="pt-2 mt-1 border-t border-white flex items-baseline justify-between">
+            <span className="text-[14px] font-bold text-[#191F28]">매달 순이득</span>
+            <span className="tnum text-[22px] font-bold text-[#3182F6]">+{fmt(netProfit)}원</span>
+          </div>
+        </div>
+
+        {/* 달러 힌트 (나중 맥락) */}
+        <div className="fade-up mt-4 px-4 py-3 rounded-xl bg-white border border-[#F2F4F6]" style={{ animationDelay: '0.2s' }}>
+          <p className="text-[12px] text-[#6B7684] leading-[18px]">
+            <span className="text-[12px]">✨</span> 달러도 한도(USD 1만)까지 채우면 매달 <span className="font-bold text-[#191F28]">+{fmt(USD_MAX_MONTHLY_INTEREST)}원 더</span> 받을 수 있어요
+          </p>
+        </div>
+      </div>
+
+      <div className="px-5 py-4 bg-white border-t border-gray-100 flex flex-col gap-2">
+        <button onClick={() => onConfirm(currentBalance + topup)}
+          className="w-full h-[56px] rounded-2xl bg-[#3182F6] hover:bg-[#1B64DA] active:scale-[0.99] transition text-white text-[17px] font-bold">
+          +{fmt(topup)}원 채우기
+        </button>
+        <button onClick={onLater}
+          className="w-full h-[44px] text-[15px] font-semibold text-[#6B7684] active:text-[#191F28]">
+          나중에 채울게요
+        </button>
+      </div>
+    </ScreenShell>
+  );
+}
+
+
+// =============================================================
+// SCREEN: 입금 + 자동 환전 실행
+// =============================================================
+const BASE_EXCHANGE_FEE_RATE = 0.012;
+const PRIME_EXCHANGE_FEE_RATE = 0.0006;
+
+function ScreenDepositExchange({ amount, onContinue }) {
+  const krwPart = Math.min(amount, DEPOSIT_MAX);
+  const usdPartKRW = Math.max(0, amount - DEPOSIT_MAX);
+  const usdAmount = Math.round(usdPartKRW / KRW_PER_USD);
+
+  const baseFee = Math.round(usdPartKRW * BASE_EXCHANGE_FEE_RATE);
+  const primeFee = Math.round(usdPartKRW * PRIME_EXCHANGE_FEE_RATE);
+  const savingFee = baseFee - primeFee;
+
+  const totalInterest = Math.round(amount * ANNUAL_RATE / 12);
+  const hasExchange = usdAmount > 0;
+
+  return (
+    <ScreenShell>
+      <NavBar />
+      <div className="flex-1 overflow-y-auto no-scrollbar px-6 pt-4 pb-8">
+        <div className="fade-up flex justify-center mt-4">
+          <div className="w-[72px] h-[72px] rounded-full bg-[#3182F6] flex items-center justify-center shadow-[0_8px_24px_rgba(49,130,246,0.35)]">
+            <svg viewBox="0 0 24 24" fill="none" className="w-9 h-9">
+              <path d="M5 12L10 17L19 7" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </div>
+        </div>
+
+        <h1 className="fade-up text-[26px] leading-[34px] font-bold text-[#191F28] mt-6 text-center tracking-tight" style={{ animationDelay: '0.05s' }}>
+          {hasExchange ? <>입금하고<br/>자동 환전했어요</> : <>입금 완료<br/>이자가 바로 시작돼요</>}
+        </h1>
+
+        <div className="fade-up mt-8 space-y-3" style={{ animationDelay: '0.1s' }}>
+          <div className="rounded-2xl bg-[#F9FAFB] p-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-full bg-[#3182F6] flex items-center justify-center flex-shrink-0">
+                  <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4">
+                    <path d="M5 12L10 17L19 7" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                </div>
+                <div>
+                  <p className="text-[12px] text-[#6B7684]">1단계 · 입금</p>
+                  <p className="text-[15px] font-bold text-[#191F28] mt-0.5">{fmt(amount)}원</p>
+                </div>
+              </div>
+              <p className="text-[12px] font-semibold text-[#3182F6]">완료</p>
+            </div>
+          </div>
+
+          {hasExchange && (
+            <div className="rounded-2xl bg-[#F9FAFB] p-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-full bg-[#7B61FF] flex items-center justify-center flex-shrink-0">
+                    <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4">
+                      <path d="M5 12L10 17L19 7" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+                    </svg>
+                  </div>
+                  <div>
+                    <p className="text-[12px] text-[#6B7684]">2단계 · 자동 환전</p>
+                    <p className="text-[15px] font-bold text-[#191F28] mt-0.5 tnum">USD {fmt(usdAmount)}</p>
+                  </div>
+                </div>
+                <p className="text-[12px] font-semibold text-[#7B61FF]">완료</p>
+              </div>
+
+              <div className="mt-4 ml-11 space-y-1.5 text-[12px]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#6B7684]">원화 보관</span>
+                  <span className="tnum text-[#191F28] font-semibold">{fmt(krwPart)}원</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#6B7684]">달러 환전</span>
+                  <span className="tnum text-[#191F28] font-semibold">{fmt(usdPartKRW)}원 → USD {fmt(usdAmount)}</span>
+                </div>
+              </div>
+
+              <div className="mt-3 ml-11 pt-3 border-t border-white">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] text-[#8B95A1]">일반 환전 수수료</span>
+                  <span className="tnum text-[12px] text-[#8B95A1] line-through">{fmt(baseFee)}원</span>
+                </div>
+                <div className="flex items-center justify-between mt-1">
+                  <span className="text-[12px] font-semibold text-[#3182F6]">프라임 95% 할인</span>
+                  <span className="tnum text-[13px] font-bold text-[#3182F6]">−{fmt(savingFee)}원 절감</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="fade-up mt-3 rounded-2xl p-5 text-white relative overflow-hidden" style={{ animationDelay: '0.18s', background: 'linear-gradient(135deg, #7B61FF 0%, #3182F6 60%, #00B6FF 100%)' }}>
+          <div className="absolute inset-0 opacity-25" style={{ background: 'radial-gradient(circle at 85% 15%, rgba(255,255,255,0.5) 0%, transparent 50%)' }}></div>
+          <div className="relative">
+            <p className="text-[12px] opacity-80">이자 +{fmt(totalInterest)}원 − 구독료 {fmt(MEMBERSHIP_FEE)}원</p>
+            <p className="tnum text-[28px] leading-[34px] font-bold mt-1">매달 +{fmt(Math.max(0, totalInterest - MEMBERSHIP_FEE))}원 순이득</p>
+            <p className="text-[12px] opacity-70 mt-1.5">매달 25일에 자동 입금</p>
+          </div>
+        </div>
+      </div>
+
+      <PrimaryCTA onClick={onContinue}>내 프라임 계좌 보기</PrimaryCTA>
+    </ScreenShell>
+  );
+}
+
+// =============================================================
+// SCREEN: 토스증권 메인 (프라임 = 살짝 그라데이션 힌트)
+// =============================================================
+function ScreenAccountMain({ onAccountDetail, onBack }) {
+  const stocks = [
+    { color: '#FF4040', emoji: '🚗', name: '테슬라', count: '10주', price: '$4,348.76', change: '+350.00 (7.0%)', changeColor: '#FF4040' },
+    { color: '#76B900', emoji: '💚', name: '엔비디아', count: '1000주', price: '$188,370.16', change: '-32,565.54 (20.3%)', changeColor: '#3182F6' },
+    { color: '#000', emoji: '👟', name: '나이키', count: '2주', price: '$110.16', change: '-5.54 (2.3%)', changeColor: '#3182F6' },
+  ];
+
+  return (
+    <ScreenShell>
+      <NavBar onBack={onBack} />
+      <div className="flex-1 overflow-y-auto no-scrollbar px-5 pt-2 pb-8">
+        <div className="fade-up flex items-center justify-between mt-2">
+          <div>
+            <h1 className="text-[22px] font-bold text-[#191F28]">토스증권</h1>
+            <p className="text-[11px] text-[#8B95A1] mt-0.5 tnum">코스피 2,563.11 -0.5%</p>
+          </div>
+          <div className="flex gap-2">
+            <button className="w-9 h-9 flex items-center justify-center rounded-full active:bg-gray-100">
+              <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5"><circle cx="11" cy="11" r="7" stroke="#191F28" strokeWidth="2"/><path d="M21 21L16 16" stroke="#191F28" strokeWidth="2" strokeLinecap="round"/></svg>
+            </button>
+            <button className="w-9 h-9 flex items-center justify-center rounded-full active:bg-gray-100">
+              <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5"><path d="M4 6H20M4 12H20M4 18H20" stroke="#191F28" strokeWidth="2" strokeLinecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <button onClick={onAccountDetail}
+          className="fade-up mt-5 w-full text-left rounded-2xl p-5 relative overflow-hidden active:scale-[0.99] transition"
+          style={{
+            animationDelay: '0.05s',
+            background: 'linear-gradient(135deg, #F4F1FF 0%, #F0F5FF 45%, #ECF8FF 100%)',
+            border: '1px solid rgba(123, 97, 255, 0.10)',
+          }}>
+          <div className="absolute inset-0 pointer-events-none opacity-70" style={{ background: 'radial-gradient(circle at 95% 0%, rgba(123,97,255,0.14) 0%, transparent 45%)' }}></div>
+          <div className="relative">
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px]">✨</span>
+                <span className="text-[11px] font-bold tracking-wider" style={{ color: '#7B61FF' }}>PRIME</span>
+              </div>
+              <span className="text-[12px] text-[#3182F6] font-semibold flex items-center gap-0.5">
+                계좌보기
+                <svg viewBox="0 0 24 24" fill="none" className="w-3.5 h-3.5"><path d="M9 6L15 12L9 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
+              </span>
+            </div>
+            <p className="text-[12px] text-[#6B7684]">기본계좌 172-01-002595</p>
+            <p className="tnum text-[26px] leading-[34px] font-bold text-[#191F28] mt-1">137,595,542원</p>
+          </div>
+        </button>
+
+        <div className="fade-up mt-7" style={{ animationDelay: '0.1s' }}>
+          <p className="text-[13px] text-[#6B7684]">내 투자</p>
+          <div className="flex items-center gap-2 mt-1">
+            <p className="tnum text-[26px] font-bold text-[#191F28]">279,600,600원</p>
+            <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5"><path d="M9 6L15 12L9 18" stroke="#191F28" strokeWidth="2" strokeLinecap="round"/></svg>
+          </div>
+          <p className="tnum text-[13px] text-[#FF4040] mt-1">+83,204,300원 (24.5%)</p>
+        </div>
+
+        <div className="fade-up mt-5 space-y-3" style={{ animationDelay: '0.14s' }}>
+          {stocks.map(s => (
+            <div key={s.name} className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-full flex items-center justify-center text-[14px]" style={{ background: s.color }}>
+                  <span>{s.emoji}</span>
+                </div>
+                <div>
+                  <p className="text-[14px] font-semibold text-[#191F28]">{s.name}</p>
+                  <p className="text-[12px] text-[#6B7684]">{s.count}</p>
+                </div>
+              </div>
+              <div className="text-right">
+                <p className="tnum text-[14px] font-semibold text-[#191F28]">{s.price}</p>
+                <p className="tnum text-[12px]" style={{ color: s.changeColor }}>{s.change}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </ScreenShell>
+  );
+}
+
+// =============================================================
+// SCREEN: 계좌상세 (다크)
+// =============================================================
+function ScreenAccountDetail({ onBack, onBenefitTracking }) {
+  const assets = [
+    { type: 'krw', label: '원화', amount: '98,311원' },
+    { type: 'usd', label: '달러', amount: '$62,928.59', sub: '91,296,798원' },
+    { type: 'kr',  label: '국내주식', amount: '15,377,685원', change: '-2.8%', changeColor: '#3182F6' },
+    { type: 'us',  label: '해외주식', amount: '$21,245.34', change: '-0.08%', changeColor: '#3182F6' },
+  ];
+
+  return (
+    <div className="flex flex-col h-full" style={{ background: '#0F1011' }}>
+      <div className="h-12 flex items-center justify-between px-2 pr-5 flex-shrink-0">
+        <button onClick={onBack} className="w-10 h-10 flex items-center justify-center rounded-lg active:bg-white/10">
+          <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6">
+            <path d="M15 6L9 12L15 18" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>
+        </button>
+        <button className="text-[14px] font-semibold text-white active:opacity-60">관리</button>
+      </div>
+
+      <div className="px-5 mt-1 grid grid-cols-2 relative flex-shrink-0">
+        <button className="py-3 text-center text-[15px] font-bold text-white relative">
+          자산
+          <span className="absolute bottom-0 left-1/4 right-1/4 h-[2px] bg-white"></span>
+        </button>
+        <button className="py-3 text-center text-[15px] font-bold text-[#8B95A1]">수익분석</button>
+        <div className="absolute bottom-0 left-0 right-0 h-[1px] bg-[#27292B]"></div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto no-scrollbar px-5 pt-5 pb-8">
+        <div className="fade-up rounded-2xl p-5" style={{ background: '#1B1D1F' }}>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[13px] text-[#8B95A1]">기본계좌</span>
+            <span className="text-[13px] text-[#8B95A1] underline">172-01-002595</span>
+          </div>
+          <div className="flex items-center gap-2 mt-1">
+            <p className="tnum text-[28px] font-bold text-white">137,595,542원</p>
+            <span className="w-5 h-5 rounded-full bg-[#33363A] flex items-center justify-center text-[10px] font-bold text-[#8B95A1]">?</span>
+          </div>
+
+          <div className="mt-5 grid grid-cols-3 rounded-2xl p-1" style={{ background: '#0F1011' }}>
+            <button className="py-2.5 text-[13px] font-bold text-white active:opacity-70">채우기</button>
+            <button className="py-2.5 text-[13px] font-bold text-white active:opacity-70">보내기</button>
+            <button className="py-2.5 text-[13px] font-bold text-white active:opacity-70">환전</button>
+          </div>
+
+          <div className="mt-5 space-y-4">
+            {assets.map(a => (
+              <div key={a.label} className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: '#33363A' }}>
+                  {a.type === 'krw' && <span className="text-[16px] font-bold text-[#A8B0BB]">₩</span>}
+                  {a.type === 'usd' && <span className="text-[16px] font-bold text-[#A8B0BB]">$</span>}
+                  {a.type === 'kr' && <span className="text-[16px]">🇰🇷</span>}
+                  {a.type === 'us' && <span className="text-[16px]">🇺🇸</span>}
+                </div>
+                <div className="flex-1">
+                  <p className="text-[12px] text-[#8B95A1]">{a.label}</p>
+                  <div className="flex items-baseline gap-2 mt-0.5">
+                    <span className="text-[15px] font-bold text-white tnum">{a.amount}</span>
+                    {a.sub && <span className="text-[12px] text-[#8B95A1] tnum">{a.sub}</span>}
+                    {a.change && <span className="text-[13px] font-semibold tnum" style={{ color: a.changeColor }}>{a.change}</span>}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <button onClick={onBenefitTracking}
+          className="fade-up w-full mt-3 rounded-2xl p-5 text-left relative overflow-hidden active:scale-[0.99] transition"
+          style={{ animationDelay: '0.05s', background: 'linear-gradient(135deg, #3D2B7D 0%, #1F3F87 50%, #0E5677 100%)' }}>
+          <div className="absolute inset-0 pointer-events-none opacity-40" style={{ background: 'radial-gradient(circle at 85% 15%, rgba(180,150,255,0.45) 0%, transparent 50%)' }}></div>
+          <div className="relative flex items-center justify-between">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12px]">✨</span>
+                <span className="text-[11px] font-bold tracking-wider" style={{ color: '#C5B7FF' }}>PRIME</span>
+              </div>
+              <p className="text-[16px] font-bold text-white mt-1.5 tnum">이번 달 +25,050원 순이득</p>
+              <p className="text-[12px] text-white/70 mt-1">이자 + 환전 − 구독료</p>
+            </div>
+            <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5">
+              <path d="M9 6L15 12L9 18" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </div>
+        </button>
+
+        <div className="mt-3 rounded-2xl flex items-center justify-between px-5 py-4" style={{ background: '#1B1D1F' }}>
+          <span className="text-[14px] text-white">5월 수익</span>
+          <span className="tnum text-[14px] font-bold text-[#FF4040]">+94,275원</span>
+        </div>
+
+        <div className="mt-3 rounded-2xl overflow-hidden" style={{ background: '#1B1D1F' }}>
+          {[
+            { label: '빌려준 주식' },
+            { label: '거래·입출금·환전 내역' },
+            { label: '주문 내역', right: '이번 달 0건' },
+            { label: '해외주식담보대출' },
+            { label: '내 권리' },
+          ].map((m, i, arr) => (
+            <div key={m.label} className={`flex items-center justify-between px-5 py-4 ${i < arr.length - 1 ? 'border-b' : ''}`} style={{ borderColor: '#27292B' }}>
+              <span className="text-[14px] text-white">{m.label}</span>
+              <div className="flex items-center gap-2">
+                {m.right && <span className="text-[13px] text-[#8B95A1]">{m.right}</span>}
+                <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4"><path d="M9 6L15 12L9 18" stroke="#8B95A1" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// =============================================================
+// SCREEN: 혜택 트래킹
+// =============================================================
+function ScreenBenefitTracking({ onBack }) {
+  // 이자 (원화/달러 분리)
+  const krwCurrent = 20000;
+  const krwLimit = 25000;
+  const krwPct = (krwCurrent / krwLimit) * 100;
+  const usdCurrent = 9750;
+  const usdLimit = 32500;
+  const usdPct = (usdCurrent / usdLimit) * 100;
+  const currentInterest = krwCurrent + usdCurrent;
+  const limitInterest = krwLimit + usdLimit;
+
+  const currentSaving = 4100;
+  const avgSaving = 6500;
+  const savingPct = (currentSaving / avgSaving) * 100;
+
+  return (
+    <ScreenShell>
+      <NavBar onBack={onBack} />
+      <div className="flex-1 overflow-y-auto no-scrollbar px-6 pt-2 pb-8">
+        <h1 className="fade-up text-[24px] leading-[32px] font-bold text-[#191F28] mt-2 tracking-tight">
+          이번 달<br/>프라임 혜택
+        </h1>
+
+        {/* 카드 1: 이자 — 원화/달러 분리 */}
+        <div className="fade-up mt-6 rounded-2xl bg-[#F9FAFB] p-5" style={{ animationDelay: '0.05s' }}>
+          <p className="text-[14px] text-[#4E5968]">한도까지 다 채우면</p>
+          <p className="tnum text-[20px] font-bold text-[#191F28] mt-1">매달 이자 +{fmt(limitInterest)}원</p>
+          <p className="text-[12px] text-[#3182F6] font-semibold mt-1 tnum">구독료 빼면 +{fmt(limitInterest - MEMBERSHIP_FEE)}원 순이득</p>
+
+          <div className="mt-5">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[13px] font-semibold text-[#191F28]">원화</span>
+              <span className="text-[12px] tnum">
+                <span className="font-bold text-[#3182F6]">{fmt(krwCurrent)}원</span>
+                <span className="text-[#8B95A1]"> / {fmt(krwLimit)}원</span>
+              </span>
+            </div>
+            <div className="relative w-full h-[8px] bg-[#E5E8EB] rounded-full overflow-hidden">
+              <div className="h-full bg-[#3182F6] rounded-full transition-all duration-700" style={{ width: krwPct + '%' }}></div>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[13px] font-semibold text-[#191F28]">달러</span>
+              <span className="text-[12px] tnum">
+                <span className="font-bold text-[#1B64DA]">{fmt(usdCurrent)}원</span>
+                <span className="text-[#8B95A1]"> / {fmt(usdLimit)}원</span>
+              </span>
+            </div>
+            <div className="relative w-full h-[8px] bg-[#E5E8EB] rounded-full overflow-hidden">
+              <div className="h-full bg-[#1B64DA] rounded-full transition-all duration-700" style={{ width: usdPct + '%' }}></div>
+            </div>
+          </div>
+
+          <div className="mt-5 pt-4 border-t border-white flex items-center justify-between">
+            <span className="text-[13px] text-[#4E5968]">이번 달 받은 이자</span>
+            <span className="tnum text-[15px] font-bold text-[#3182F6]">{fmt(currentInterest)}원</span>
+          </div>
+        </div>
+
+        {/* 카드 2: 환전 절감 */}
+        <div className="fade-up mt-3 rounded-2xl bg-[#F9FAFB] p-5" style={{ animationDelay: '0.1s' }}>
+          <p className="text-[14px] text-[#4E5968]">프라임 회원 평균만큼 환전하면</p>
+          <p className="tnum text-[20px] font-bold text-[#191F28] mt-1">매달 +6,500원 절감 가능</p>
+
+          <div className="mt-5">
+            <div className="relative w-full h-[8px] bg-[#E5E8EB] rounded-full overflow-hidden">
+              <div className="h-full bg-[#7B61FF] rounded-full transition-all duration-700" style={{ width: savingPct + '%' }}></div>
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[13px] text-[#4E5968]">이번 달 절감액</span>
+              <span className="tnum text-[14px] font-bold text-[#7B61FF]">{fmt(currentSaving)}원</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[13px] text-[#8B95A1]">프라임 회원 평균</span>
+              <span className="tnum text-[13px] text-[#8B95A1]">{fmt(avgSaving)}원</span>
+            </div>
+          </div>
+        </div>
+
+        {/* 이번 달 순이득 */}
+        <div className="fade-up mt-3 rounded-2xl bg-gradient-to-br from-[#F1F7FF] to-[#FFF] p-5" style={{ animationDelay: '0.15s' }}>
+          <p className="text-[13px] text-[#6B7684]">이번 달 순이득</p>
+          <p className="tnum text-[28px] leading-[34px] font-bold text-[#3182F6] mt-1">
+            +{fmt(currentInterest + currentSaving - MEMBERSHIP_FEE)}원
+          </p>
+          <p className="text-[11px] text-[#8B95A1] mt-1 tnum">
+            이자 {fmt(currentInterest)} + 환전 절감 {fmt(currentSaving)} − 구독료 {fmt(MEMBERSHIP_FEE)}
+          </p>
+        </div>
+      </div>
+    </ScreenShell>
+  );
+}
+
+// =============================================================
+// Stage indicator
+// =============================================================
+function StageIndicator({ stages, current }) {
+  return (
+    <div className="flex items-center gap-2 flex-wrap justify-center">
+      {stages.map((s, i) => {
+        const idx = stages.findIndex(st => st.id === current);
+        const isCurrent = s.id === current;
+        const isPast = i < idx;
+        return (
+          <React.Fragment key={s.id}>
+            <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
+              isCurrent ? 'bg-[#3182F6] text-white' :
+              isPast ? 'bg-[#E5E8EB] text-[#4E5968]' :
+              'bg-white text-[#8B95A1] border border-[#E5E8EB]'
+            }`}>
+              <span>{s.label}</span>
+            </div>
+            {i < stages.length - 1 && (
+              <span className={`w-2 h-px ${i < idx ? 'bg-[#3182F6]' : 'bg-[#D1D6DB]'}`}></span>
+            )}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
+// =============================================================
+// App
+// =============================================================
+function App() {
+  const [view, setView] = useState('entry'); // entry | prime_onboarding | signup | deposit_exchange | account_main | account_detail | benefit_tracking
+  const [depositAmount, setDepositAmount] = useState(DEPOSIT_MAX);
+
+  const stages = [
+    { id: 'entry', label: '① 진입' },
+    { id: 'prime_onboarding', label: '② Prime 온보딩' },
+    { id: 'signup', label: '③ 활성화' },
+    { id: 'deposit_exchange', label: '④ 입금+환전' },
+    { id: 'account_main', label: '⑤ 메인' },
+    { id: 'account_detail', label: '⑥ 계좌상세' },
+    { id: 'benefit_tracking', label: '⑦ 혜택' },
+  ];
+
+  let screen;
+  if (view === 'prime_onboarding') {
+    screen = <ScreenPrimeOnboarding onNext={() => setView('signup')} onBack={() => setView('entry')} />;
+  } else if (view === 'signup') {
+    screen = <ScreenActivation
+      onBack={() => setView('prime_onboarding')}
+      onConfirm={(amt) => { setDepositAmount(amt); setView('deposit_exchange'); }}
+      onLater={() => setView('account_main')}
+    />;
+  } else if (view === 'deposit_exchange') {
+    screen = <ScreenDepositExchange amount={depositAmount} onContinue={() => setView('account_main')} />;
+  } else if (view === 'account_main') {
+    screen = <ScreenAccountMain onAccountDetail={() => setView('account_detail')} onBack={() => setView('deposit_exchange')} />;
+  } else if (view === 'account_detail') {
+    screen = <ScreenAccountDetail onBenefitTracking={() => setView('benefit_tracking')} onBack={() => setView('account_main')} />;
+  } else if (view === 'benefit_tracking') {
+    screen = <ScreenBenefitTracking onBack={() => setView('account_detail')} />;
+  } else {
+    screen = <ScreenEntry onCTA={() => setView('prime_onboarding')} />;
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col items-center py-6 gap-3 px-4">
+      <div className="text-center">
+        <h2 className="text-[15px] font-bold text-[#191F28]">토스증권 프라임 멤버십</h2>
+        <p className="text-[12px] text-[#6B7684] mt-1">진입 → 가입 → 활성화 7단계 funnel</p>
+      </div>
+
+      <StageIndicator stages={stages} current={view} />
+
+      <div className="w-[390px] h-[844px] bg-black rounded-[44px] p-[10px] shadow-[0_30px_80px_rgba(0,0,0,0.18)] flex-shrink-0">
+        <div className={`w-full h-full rounded-[36px] overflow-hidden flex flex-col relative transition-colors ${view === 'account_detail' ? 'bg-[#0F1011]' : 'bg-white'}`}>
+          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[120px] h-[28px] bg-black rounded-b-2xl z-10"></div>
+          <StatusBar dark={view === 'account_detail'} />
+          {screen}
+        </div>
+      </div>
+
+      <p className="text-[11px] text-[#8B95A1] max-w-[420px] text-center">
+        매매 안 할 때도 일하는 내 돈 · 환전은 24시간 95% 우대<br/>
+        타깃: 기존 Prime × 토스증권 활성 계좌 유저
+      </p>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
